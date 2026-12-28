@@ -27,3 +27,14 @@ $env:PPT_MERGE_HANSHOW_TESTS = '1'
 ```
 
 서로 다른 슬라이드 크기의 SHOW는 기존 크기 확인 안내 후 첫 출력 슬라이드 크기를 사용한다. 복잡한 한쇼 전용 효과, 내부 링크, 실제 멀티미디어 재생, 다른 한쇼 버전과 크기 혼합의 세부 서식은 추가 검증이 필요하다. SHOW에서 사용자 지정 배경 변경은 아직 지원하지 않는다.
+
+## 사용자 지정 배경 변경 사전 검증
+
+한쇼 2022에서 4장짜리 `04_텍스트_표_차트_16대9_4장.show`의 복사본을 사용했다.
+
+- `Slide.BackgroundStyle` 프리셋 변경은 한쇼 저장·재열기 후 화면에 반영되었다.
+- `Slide.Background.Fill.Solid()`, `ForeColor.RGB`, `UserPicture()`는 호출 오류가 없었지만 임의 색상과 그림이 저장 결과에 반영되지 않았다. `Fill.Type`은 `-2`, RGB는 `0`으로 조회되었다.
+- SHOW 패키지에서 해당 슬라이드의 `p:cSld/p:bg`를 단색 `a:solidFill` 또는 `a:blipFill`로 변경하고 그림 데이터와 관계를 연결하자 한쇼에서 정상 표시되었다. PPTX 변환은 사용하지 않았다. 한쇼로 다시 SHOW 저장 후 재열기한 결과에서 변경 슬라이드 두 장과 대조 슬라이드 한 장은 픽셀 단위로 일치했다.
+- 변경된 SHOW를 현재 네이티브 병합 서비스로 원본 슬라이드, 단색 슬라이드, 이미지 배경 슬라이드, 단색 슬라이드 중복 순서로 병합했다. 4장 모두 대응 원본과 픽셀 단위로 일치했으며 원본 해시는 유지되었다.
+
+검증 결과는 `output/hanshow_background_package_kwm15bs_/resaved.show`와 `output/hanshow_background_package_kwm15bs_/merged_background_test.show`이다. 다음 구현에서는 SHOW의 임시 미리보기와 병합 결과에 배경 데이터 변경을 연동하고, 원본 보존·배경 이미지 검증·중복 슬라이드별 독립 변경을 확인한다. 현재 EXE의 SHOW 배경 편집 기능은 비활성 상태이다.
