@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 
 from src.ppt.errors import (CancelCallback, PresentationOpenError, SourceChangedError,
                             check_cancel, file_error_message, PowerPointError)
+from src.ppt.formats import SOURCE_SUFFIXES
 
 LOGGER = logging.getLogger("ppt_merge.validation")
 P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
@@ -48,8 +49,8 @@ def revision(identity: dict[str, Any]) -> str:
 
 def check_source_file(path: Path, cancel: CancelCallback | None = None) -> os.stat_result:
     check_cancel(cancel)
-    if path.suffix.lower() not in (".pptx", ".pptm"):
-        raise PresentationOpenError("PPTX 또는 PPTM 파일을 선택하세요.")
+    if path.suffix.lower() not in SOURCE_SUFFIXES:
+        raise PresentationOpenError("PPTX, PPTM 또는 SHOW 파일을 선택하세요.")
     try:
         info = path.stat()
     except (FileNotFoundError, NotADirectoryError) as error:
@@ -62,6 +63,9 @@ def check_source_file(path: Path, cancel: CancelCallback | None = None) -> os.st
 def validate_source(path: Path, cancel: CancelCallback | None = None) -> None:
     """Office 복구·암호 창이 뜨기 전에 패키지 CRC·XML·내부 참조를 확인한다."""
     check_source_file(path, cancel)
+    if path.suffix.lower() == ".show":
+        # SHOW의 형식별 해석 및 암호 확인은 한쇼 자체 엔진에서 수행한다.
+        return
     try:
         with path.open("rb") as stream:
             if stream.read(8) == bytes.fromhex("D0CF11E0A1B11AE1"):

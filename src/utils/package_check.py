@@ -8,6 +8,7 @@ from zipfile import ZipFile
 import xml.etree.ElementTree as ET
 
 from PySide6.QtCore import QObject, QTimer
+from src.ppt.formats import presentation_mode
 from src.utils.process_utils import process_pids
 
 
@@ -24,6 +25,9 @@ class _PackageCheck(QObject):
         self.directory = directory.resolve()
         self.directory.mkdir(parents=True, exist_ok=True)
         self.sources = [path.resolve() for path in sources]
+        self.mode = presentation_mode(self.sources[0]) if self.sources else None
+        self.process_name = 'HShow.exe' if self.mode == 'show' else 'POWERPNT.EXE'
+        self.program_name = '한쇼' if self.mode == 'show' else 'PowerPoint'
         self.all_slides = all_slides
         self.report = {
             "frozen": bool(getattr(sys, "frozen", False)),
@@ -35,8 +39,9 @@ class _PackageCheck(QObject):
         self.started = time.monotonic()
         self.phase = "starting"
         self.error = ""
-        self.output = self.directory / "package_result.pptx"
-        self.cancelled_output = self.directory / "cancelled_result.pptx"
+        suffix = '.show' if self.mode == 'show' else '.pptx'
+        self.output = self.directory / f"package_result{suffix}"
+        self.cancelled_output = self.directory / f"cancelled_result{suffix}"
         self.timer = QTimer(self)
         self.timer.setInterval(20)
         self.timer.timeout.connect(self.step)
@@ -66,7 +71,8 @@ class _PackageCheck(QObject):
         if self.phase == "starting":
             self.check(self.report["frozen"], "실제 frozen EXE 실행")
             self.check(len(self.sources) == 2, "검증용 원본 2개")
-            self.check(not process_pids("POWERPNT.EXE"), "기존 PowerPoint 세션 없음")
+            self.check(self.mode is not None and all(presentation_mode(p) == self.mode for p in self.sources), "동일한 작업 형식")
+            self.check(not process_pids(self.process_name), f"기존 {self.program_name} 세션 없음")
             self.check(not self.output.exists() and not self.cancelled_output.exists(), "검증 결과 경로가 비어 있음")
             window.add_sources(self.sources)
             self.phase = "loading"
@@ -87,7 +93,7 @@ class _PackageCheck(QObject):
             a, b = [state.result.presentation.slides for state in states]
             self.slides = tuple(a) + tuple(b) if self.all_slides else (a[1], b[3], a[0], a[1])
             window.output_panel.add_slides(self.slides)
-            self.check(window.start_generation(self.output), "GUI에서 실제 PPT 생성 시작")
+            self.check(window.start_generation(self.output), f"GUI에서 실제 {self.program_name} 생성 시작")
             self.phase = "generating"
         elif self.phase == "generating" and not window.is_generating:
             result = window.last_generation_result
@@ -96,11 +102,11 @@ class _PackageCheck(QObject):
             with ZipFile(self.output) as archive:
                 xml = ET.fromstring(archive.read("ppt/presentation.xml"))
             ids = xml.find("{http://schemas.openxmlformats.org/presentationml/2006/main}sldIdLst")
-            self.check(len(ids) == count, f"생성 PPTX 패키지에서 {count}장 확인")
+            self.check(len(ids) == count, f"생성 {self.output.suffix.upper()} 패키지에서 {count}장 확인")
             self.check(tuple(window.output_panel.output_slides) == self.slides, "출력 순서 유지")
             self.check(window.open_file_button.isVisible() and window.open_output_button.isVisible(),
                        "저장 결과 열기 버튼 표시")
-            self.check(not process_pids("POWERPNT.EXE"), "생성 후 PowerPoint 정상 종료")
+            self.check(not process_pids(self.process_name), f"생성 후 {self.program_name} 정상 종료")
             window.resize(1000, 640)
             self.phase = "capture"
         elif self.phase == "capture":
@@ -118,7 +124,7 @@ class _PackageCheck(QObject):
                 raise AssertionError("취소 전에 생성이 종료됨")
         elif self.phase == "closing" and not window.is_busy and not window.isVisible():
             self.check(not self.cancelled_output.exists(), "취소된 결과 파일 없음")
-            self.check(not process_pids("POWERPNT.EXE"), "취소 후 PowerPoint 정상 종료")
+            self.check(not process_pids(self.process_name), f"취소 후 {self.program_name} 정상 종료")
             self.finish()
 
     def finish(self):
@@ -127,6 +133,7 @@ class _PackageCheck(QObject):
         self.report["error"] = self.error
         self.report["elapsed_seconds"] = round(time.monotonic() - self.started, 3)
         self.report["live_powerpoint_pids"] = sorted(process_pids("POWERPNT.EXE"))
+        self.report["live_hanshow_pids"] = sorted(process_pids("HShow.exe"))
         (self.directory / "report.json").write_text(
             json.dumps(self.report, ensure_ascii=False, indent=2), encoding="utf-8")
         self.window.close()

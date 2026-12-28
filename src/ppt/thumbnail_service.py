@@ -25,10 +25,12 @@ from src.ppt.errors import (CancelCallback, OperationCancelled, PowerPointError,
 from src.ppt.source_validation import (check_source_file, file_hash as _file_hash, fingerprint as _fingerprint,
                                        validate_source as _validate_source, revision)
 from src.ppt.presentation_manager import PresentationManager
+from src.ppt.hanshow_manager import HanShowManager
 from src.ppt.slide_background import validate_background_image
 
 LOGGER = logging.getLogger("ppt_merge.thumbnails")
 CACHE_VERSION = 1
+SHOW_CACHE_VERSION = 3
 
 
 class ThumbnailBackend(Protocol):
@@ -113,12 +115,15 @@ class ThumbnailService:
     """호출 스레드에서 동작한다. UI는 추후 워커에서 호출하고 데이터만 받는다."""
 
     def __init__(self, cache_root: Path, width: int = 480,
-                 backend_factory: Callable[[], ThumbnailBackend] = PresentationManager) -> None:
+                 backend_factory: Callable[[], ThumbnailBackend] | None = None) -> None:
         if type(width) is not int or not 64 <= width <= 4096:
             raise ValueError("썸네일 너비는 64~4096 픽셀의 정수여야 합니다.")
         self.cache_root = cache_root.resolve()
         self.width = width
         self._backend_factory = backend_factory
+
+    def _backend_for(self, path: Path) -> Callable[[], ThumbnailBackend]:
+        return self._backend_factory or (HanShowManager if path.suffix.lower() == ".show" else PresentationManager)
 
     def _read_cache(self, directory: Path, identity: dict[str, Any], path: Path,
                     cancel: CancelCallback | None) -> tuple[PresentationInfo | None, set[int]]:
@@ -178,19 +183,19 @@ class ThumbnailService:
     def load_background_previews(self, slides: tuple[SlideItem, ...],
                                  cancel: CancelCallback | None = None) -> Iterator[tuple[SlideItem, str | PowerPointError]]:
         """화면에 보이는 배경 변경 항목을 한 PowerPoint 세션에서 내보낸다."""
-        backend = None
+        backends = {}
         validated_sources = {}
         with ExitStack() as stack:
-            def open_backend():
-                nonlocal backend
-                if backend is None:
-                    backend = stack.enter_context(self._backend_factory())
-                return nullcontext(backend)
+            def open_backend(path):
+                factory = self._backend_for(path)
+                if factory not in backends:
+                    backends[factory] = stack.enter_context(factory())
+                return nullcontext(backends[factory])
 
             for slide in slides:
                 check_cancel(cancel)
                 try:
-                    result = self._load_preview(slide, cancel, open_backend, validated_sources)
+                    result = self._load_preview(slide, cancel, lambda: open_backend(Path(slide.source_file)), validated_sources)
                 except OperationCancelled:
                     raise
                 except PowerPointError as error:
@@ -207,7 +212,8 @@ class ThumbnailService:
         source = _fingerprint(path, cancel)
         if slide.source_revision and slide.source_revision != revision(source):
             raise SourceChangedError("원본 PPT가 변경되었습니다. 다시 읽은 뒤 확대해 주세요.")
-        identity = {"version": CACHE_VERSION, "source": source, "width": self.width,
+        identity = {"version": SHOW_CACHE_VERSION if path.suffix.lower() == ".show" else CACHE_VERSION,
+                    "source": source, "width": self.width,
                     "slide_id": slide.slide_id, "slide_index": slide.slide_index}
         image_path = slide.background.image_path if slide.background is not None else None
         if image_path is not None:
@@ -246,7 +252,7 @@ class ThumbnailService:
             _check_preview_source(path, source_stat)
             with tempfile.TemporaryDirectory(prefix=".preview-", dir=root) as temporary:
                 staging = Path(temporary)
-                with (open_backend or self._backend_factory)() as backend:
+                with (open_backend or self._backend_for(path))() as backend:
                     check_cancel(cancel)
                     width_points, height_points = backend.read_slide_size(path, slide.slide_index, slide.slide_id)
                     width, height = _dimensions(width_points, height_points, self.width)
@@ -281,7 +287,8 @@ class ThumbnailService:
 
         _validate_source(path, cancel)
         report("checking", 0, 0)
-        identity = {"version": CACHE_VERSION, "source": _fingerprint(path, cancel), "width": self.width}
+        identity = {"version": SHOW_CACHE_VERSION if path.suffix.lower() == ".show" else CACHE_VERSION,
+                    "source": _fingerprint(path, cancel), "width": self.width}
         key = hashlib.sha256(json.dumps(identity, sort_keys=True).encode("utf-8")).hexdigest()
         directory = self.cache_root / key
         cached, valid = self._read_cache(directory, identity, path, cancel)
@@ -305,7 +312,7 @@ class ThumbnailService:
                 staging = Path(temporary)
                 report("loading", 0, 0)
                 generated = 0
-                with self._backend_factory() as backend:
+                with self._backend_for(path)() as backend:
                     info = backend.read_presentation(path, cancel)
                     # 같은 원본의 손상 이미지 복구라도 메타데이터가 달라졌으면 모두 재생성한다.
                     if cached is None or replace(cached, slides=tuple(replace(s, thumbnail_path=None, source_revision=None)
