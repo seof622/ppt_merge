@@ -2,11 +2,11 @@
 
 from pathlib import Path
 
-from src.models.slide_model import SlideItem
 from src.ppt.errors import CancelCallback, GenerationError, check_cancel
 from src.ppt.formats import SHOW_SUFFIXES
 from src.ppt.hanshow_manager import HanShowManager
 from src.ppt.powerpoint_service import GenerationPlan, PowerPointService
+from src.ppt.show_background import apply_show_backgrounds
 
 
 class HanShowService(PowerPointService):
@@ -21,13 +21,10 @@ class HanShowService(PowerPointService):
             info = backend.read_presentation(source, cancel)
         return info.width_points, info.height_points, [slide.slide_id for slide in info.slides]
 
-    @staticmethod
-    def _check_background_images(slides: tuple[SlideItem, ...], cancel: CancelCallback | None) -> None:
-        if any(slide.background is not None for slide in slides):
-            raise GenerationError("SHOW 작업에서 배경 변경은 아직 지원하지 않습니다.")
-
     def _finalize_result(self, plan: GenerationPlan, path: Path, cancel: CancelCallback | None) -> None:
         check_cancel(cancel)
+        apply_show_backgrounds(path, {index: slide.background for index, slide in enumerate(plan.slides, 1)
+                                      if slide.background is not None}, cancel)
         with self._backend_factory() as backend:
             info = backend.read_presentation(path, cancel)
         first = plan.sources[0]

@@ -165,7 +165,7 @@ class HanShowManager:
     def export_slide(self, path: Path, index: int, target: Path, width: int, height: int,
                      *, background: SlideBackground | None = None) -> None:
         if background is not None:
-            raise ThumbnailError("SHOW 작업에서 배경 변경은 아직 지원하지 않습니다.")
+            raise ThumbnailError("SHOW 배경 미리보기는 수정된 임시 SHOW 파일에서 렌더링해야 합니다.")
         try:
             doc = self._open(path)
             window = self._windows.get(path.resolve())

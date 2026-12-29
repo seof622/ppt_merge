@@ -27,6 +27,7 @@ from src.ppt.source_validation import (check_source_file, file_hash as _file_has
 from src.ppt.presentation_manager import PresentationManager
 from src.ppt.hanshow_manager import HanShowManager
 from src.ppt.slide_background import validate_background_image
+from src.ppt.show_background import apply_show_backgrounds
 
 LOGGER = logging.getLogger("ppt_merge.thumbnails")
 CACHE_VERSION = 1
@@ -182,7 +183,7 @@ class ThumbnailService:
 
     def load_background_previews(self, slides: tuple[SlideItem, ...],
                                  cancel: CancelCallback | None = None) -> Iterator[tuple[SlideItem, str | PowerPointError]]:
-        """화면에 보이는 배경 변경 항목을 한 PowerPoint 세션에서 내보낸다."""
+        """PowerPoint 세션을 재사용하고 SHOW는 독립 임시 문서를 렌더링한다."""
         backends = {}
         validated_sources = {}
         with ExitStack() as stack:
@@ -195,7 +196,9 @@ class ThumbnailService:
             for slide in slides:
                 check_cancel(cancel)
                 try:
-                    result = self._load_preview(slide, cancel, lambda: open_backend(Path(slide.source_file)), validated_sources)
+                    path = Path(slide.source_file)
+                    opener = None if path.suffix.lower() == ".show" else lambda: open_backend(path)
+                    result = self._load_preview(slide, cancel, opener, validated_sources)
                 except OperationCancelled:
                     raise
                 except PowerPointError as error:
@@ -252,16 +255,27 @@ class ThumbnailService:
             _check_preview_source(path, source_stat)
             with tempfile.TemporaryDirectory(prefix=".preview-", dir=root) as temporary:
                 staging = Path(temporary)
-                with (open_backend or self._backend_for(path))() as backend:
+                with ExitStack() as stack:
+                    preview_source = path
+                    background = slide.background
+                    if path.suffix.lower() == ".show" and background is not None:
+                        # 한쇼는 패키지 배경을 직접 읽지만 COM Fill 변경은 저장하지 못한다.
+                        # 각 수정 미리보기는 독립 문서로 열어 활성 문서 렌더링 오류도 피한다.
+                        copy_folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=".show-bg-", dir=root)))
+                        preview_source = copy_folder / "preview.show"
+                        shutil.copyfile(path, preview_source)
+                        apply_show_backgrounds(preview_source, {slide.slide_index: background}, cancel)
+                        background = None
+                    backend = stack.enter_context((open_backend or self._backend_for(path))())
                     check_cancel(cancel)
-                    width_points, height_points = backend.read_slide_size(path, slide.slide_index, slide.slide_id)
+                    width_points, height_points = backend.read_slide_size(preview_source, slide.slide_index, slide.slide_id)
                     width, height = _dimensions(width_points, height_points, self.width)
                     check_cancel(cancel)
-                    if slide.background is None:
-                        backend.export_slide(path, slide.slide_index, staging / "slide.png", width, height)
+                    if background is None:
+                        backend.export_slide(preview_source, slide.slide_index, staging / "slide.png", width, height)
                     else:
-                        backend.export_slide(path, slide.slide_index, staging / "slide.png", width, height,
-                                             background=slide.background)
+                        backend.export_slide(preview_source, slide.slide_index, staging / "slide.png", width, height,
+                                             background=background)
                 check_cancel(cancel)
                 if _fingerprint(path, cancel) != source:
                     raise SourceChangedError("미리보기 생성 중 원본 PPT가 변경되었습니다.")

@@ -11,7 +11,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 from src.models.presentation_model import PresentationInfo
-from src.models.slide_model import SlideItem
+from src.models.slide_model import SlideBackground, SlideItem
 from src.ui.main_window import MainWindow
 from src.ui.slide_preview import SlidePreview
 from src.ui.slide_mime import make_slide_mime
@@ -43,8 +43,15 @@ class ModernWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.window._work_mode, 'show')
         self.assertEqual([state.path for state in self.window._sources.values()], [str(show)])
         self.assertEqual(self.window.generate_button.text(), 'SHOW로 저장')
-        self.assertFalse(self.window.output_panel.background_button.isEnabled())
+        self.assertTrue(self.window.output_panel.background_button.isEnabled())
         self.window.output_panel.add_slides(self.window.slide_grid.model.slides)
+        panel = self.window.output_panel
+        panel.select_rows([1])
+        panel._change_background(SlideBackground(color='#123456'), False)
+        self.assertIsNone(panel.output_slides[0].background)
+        self.assertEqual(panel.output_slides[1].background.color, '#123456')
+        panel._change_background(None, False)
+        self.assertIsNone(panel.output_slides[1].background)
         self.window.clear_sources()
         self.window.add_sources([self.a])
         self.assertFalse(self.window._sources)

@@ -912,8 +912,6 @@ class MainWindow(QMainWindow):
         available = not self.is_busy and not self._closing and not self._restoring
         self.new_work_action.setEnabled(available)
         self.work_mode_label.setText({'show': '한쇼 · SHOW', 'ppt': 'PowerPoint · PPT'}.get(self._work_mode, '작업 형식 선택 전'))
-        self.output_panel.background_button.setEnabled(self._work_mode != 'show')
-        self.output_panel.background_menu.setEnabled(self._work_mode != 'show')
         saved_output_exists = (self._last_saved_result is not None
                                and Path(self._last_saved_result.output_path).is_file())
         self.open_file_button.setVisible(saved_output_exists and available)

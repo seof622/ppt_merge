@@ -8,18 +8,23 @@ from zipfile import ZipFile
 import xml.etree.ElementTree as ET
 
 from PySide6.QtCore import QObject, QTimer
+from PIL import Image
+from src.models.slide_model import SlideBackground
+from src.ppt.background_preservation import P, R, _slide_parts, _rels_part, _part
 from src.ppt.formats import presentation_mode
+from src.ppt.show_background import A
+from src.ppt.slide_background import import_background_image
 from src.utils.process_utils import process_pids
 
 
 def start_package_check(app, window, directory: Path, sources: list[Path], data_root: Path,
-                        *, all_slides: bool = False) -> None:
+                        *, all_slides: bool = False, background: bool = False) -> None:
     app.setQuitOnLastWindowClosed(False)
-    window._package_check = _PackageCheck(app, window, directory, sources, data_root, all_slides)
+    window._package_check = _PackageCheck(app, window, directory, sources, data_root, all_slides, background)
 
 
 class _PackageCheck(QObject):
-    def __init__(self, app, window, directory, sources, data_root, all_slides=False):
+    def __init__(self, app, window, directory, sources, data_root, all_slides=False, background=False):
         super().__init__(window)
         self.app, self.window = app, window
         self.directory = directory.resolve()
@@ -29,6 +34,7 @@ class _PackageCheck(QObject):
         self.process_name = 'HShow.exe' if self.mode == 'show' else 'POWERPNT.EXE'
         self.program_name = '한쇼' if self.mode == 'show' else 'PowerPoint'
         self.all_slides = all_slides
+        self.background = background
         self.report = {
             "frozen": bool(getattr(sys, "frozen", False)),
             "executable": sys.executable, "architecture": platform.machine(),
@@ -93,6 +99,16 @@ class _PackageCheck(QObject):
             a, b = [state.result.presentation.slides for state in states]
             self.slides = tuple(a) + tuple(b) if self.all_slides else (a[1], b[3], a[0], a[1])
             window.output_panel.add_slides(self.slides)
+            if self.background:
+                panel = window.output_panel
+                self.check(panel.background_button.isEnabled(), "배경 변경 버튼 사용 가능")
+                image = self.directory / 'test_background.png'
+                Image.new('RGB', (320, 180), '#E7D8A6').save(image)
+                panel.select_rows([0])
+                panel._change_background(SlideBackground(color='#F0A0C0'), False)
+                panel.select_rows([1])
+                panel._change_background(import_background_image(image, self.directory / 'assets'), False)
+                self.slides = tuple(panel.output_slides)
             self.check(window.start_generation(self.output), f"GUI에서 실제 {self.program_name} 생성 시작")
             self.phase = "generating"
         elif self.phase == "generating" and not window.is_generating:
@@ -101,6 +117,19 @@ class _PackageCheck(QObject):
             self.check(result is not None and result.slide_count == count, f"{count}장 생성 완료")
             with ZipFile(self.output) as archive:
                 xml = ET.fromstring(archive.read("ppt/presentation.xml"))
+                if self.background:
+                    parts = _slide_parts(archive)
+                    first = ET.fromstring(archive.read(parts[0][1]))
+                    color = first.find(f'{{{P}}}cSld/{{{P}}}bg/{{{P}}}bgPr/{{{A}}}solidFill/{{{A}}}srgbClr')
+                    self.check(color is not None and color.get('val') == 'F0A0C0', "저장본 단색 배경 확인")
+                    second = ET.fromstring(archive.read(parts[1][1]))
+                    blip = second.find(f'{{{P}}}cSld/{{{P}}}bg//{{{A}}}blip')
+                    self.check(blip is not None, "저장본 이미지 배경 확인")
+                    rid = blip.get(f'{{{R}}}embed')
+                    rels = ET.fromstring(archive.read(_rels_part(parts[1][1])))
+                    rel = next((node for node in rels if node.get('Id') == rid), None)
+                    self.check(rel is not None and _part(parts[1][1], rel.get('Target')) in archive.namelist(),
+                               "배경 이미지 저장 확인")
             ids = xml.find("{http://schemas.openxmlformats.org/presentationml/2006/main}sldIdLst")
             self.check(len(ids) == count, f"생성 {self.output.suffix.upper()} 패키지에서 {count}장 확인")
             self.check(tuple(window.output_panel.output_slides) == self.slides, "출력 순서 유지")

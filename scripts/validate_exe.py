@@ -19,6 +19,7 @@ def main() -> int:
     parser.add_argument("--sources", nargs=2, type=Path,
                         default=[ROOT / "tests/fixtures/basic/A.pptx", ROOT / "tests/fixtures/basic/B.pptx"],
                         help="4장 이상인 검증용 원본 2개 (기본: 기본 A·B 자료)")
+    parser.add_argument("--background", action="store_true", help="단색·이미지 배경 변경도 검증")
     args = parser.parse_args()
     executable = args.exe.resolve()
     if not executable.is_file():
@@ -38,8 +39,10 @@ def main() -> int:
     windows = Path(env.get("SystemRoot", "C:/Windows"))
     env["PATH"] = os.pathsep.join([str(windows / "System32"), str(windows)])
     started = time.perf_counter()
-    command = [str(copied), "--package-check", str(directory),
-               *(str(path.resolve()) for path in args.sources)]
+    command = [str(copied), "--package-check", str(directory)]
+    if args.background:
+        command.append("--package-check-background")
+    command.extend(str(path.resolve()) for path in args.sources)
     process = subprocess.Popen(command, cwd=working, env=env)
     print(f"진단 폴더: {directory}", flush=True)
     code = process.wait()

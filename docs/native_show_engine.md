@@ -26,7 +26,7 @@ $env:PPT_MERGE_HANSHOW_TESTS = '1'
 .\.venv\Scripts\python.exe -X utf8 -m unittest tests.integration.test_hanshow_com -v
 ```
 
-서로 다른 슬라이드 크기의 SHOW는 기존 크기 확인 안내 후 첫 출력 슬라이드 크기를 사용한다. 복잡한 한쇼 전용 효과, 내부 링크, 실제 멀티미디어 재생, 다른 한쇼 버전과 크기 혼합의 세부 서식은 추가 검증이 필요하다. SHOW에서 사용자 지정 배경 변경은 아직 지원하지 않는다.
+서로 다른 슬라이드 크기의 SHOW는 기존 크기 확인 안내 후 첫 출력 슬라이드 크기를 사용한다. 복잡한 한쇼 전용 효과, 내부 링크, 실제 멀티미디어 재생, 다른 한쇼 버전과 크기 혼합의 세부 서식은 추가 검증이 필요하다.
 
 ## 사용자 지정 배경 변경 사전 검증
 
@@ -37,4 +37,14 @@ $env:PPT_MERGE_HANSHOW_TESTS = '1'
 - SHOW 패키지에서 해당 슬라이드의 `p:cSld/p:bg`를 단색 `a:solidFill` 또는 `a:blipFill`로 변경하고 그림 데이터와 관계를 연결하자 한쇼에서 정상 표시되었다. PPTX 변환은 사용하지 않았다. 한쇼로 다시 SHOW 저장 후 재열기한 결과에서 변경 슬라이드 두 장과 대조 슬라이드 한 장은 픽셀 단위로 일치했다.
 - 변경된 SHOW를 현재 네이티브 병합 서비스로 원본 슬라이드, 단색 슬라이드, 이미지 배경 슬라이드, 단색 슬라이드 중복 순서로 병합했다. 4장 모두 대응 원본과 픽셀 단위로 일치했으며 원본 해시는 유지되었다.
 
-검증 결과는 `output/hanshow_background_package_kwm15bs_/resaved.show`와 `output/hanshow_background_package_kwm15bs_/merged_background_test.show`이다. 다음 구현에서는 SHOW의 임시 미리보기와 병합 결과에 배경 데이터 변경을 연동하고, 원본 보존·배경 이미지 검증·중복 슬라이드별 독립 변경을 확인한다. 현재 EXE의 SHOW 배경 편집 기능은 비활성 상태이다.
+검증 결과는 `output/hanshow_background_package_kwm15bs_/resaved.show`와 `output/hanshow_background_package_kwm15bs_/merged_background_test.show`이다.
+
+## 사용자 지정 배경 변경 구현
+
+SHOW 작업의 배경 메뉴에서 선택한 슬라이드 또는 전체 출력 슬라이드의 단색·PNG/JPEG 이미지 배경을 바꾸거나 원래 배경으로 되돌릴 수 있다. PowerPoint와 동일하게 출력 항목별 편집 상태를 유지한다.
+
+SHOW 미리보기는 원본의 임시 복사본에서 배경 패키지 정보만 바꾼 뒤 한쇼로 렌더링한다. 최종 SHOW는 네이티브 병합·저장을 마친 로컬 임시 결과에서 출력 순서대로 배경만 변경하고, 한쇼로 다시 열어 확인한 후 기존 안전 저장 절차로 게시한다. 배경 이미지 데이터와 관계는 SHOW 내부에 저장된다. 원본 파일은 변경하지 않는다.
+
+한쇼 2022에서 단색 및 이미지 배경의 미리보기·확대 미리보기, 동일 원본 슬라이드에 세 종류의 다른 배경을 적용한 5장 병합, 원래 배경 유지, 한 장짜리 결과의 재열기 및 원본 해시 보존을 확인했다. 기존 PowerPoint 배경 변경의 실제 COM 검사와 단위·UI 검사 191개도 통과했다.
+
+배경 변경 버전은 기존 실행 중인 EXE와 별도로 `dist/native-show-background/PPTMerge.exe`에 빌드했다. `scripts/validate_exe.py --background`로 격리된 EXE에서 배경 메뉴 활성화, 단색·이미지 배경을 지정한 SHOW 저장, 이미지 관계, 생성 중 취소 및 한쇼 종료를 검증했다. 최종 보고서 `output/package_validation__63ovo6i/report.json`의 통과 상태와 종료 코드 0을 확인했다.

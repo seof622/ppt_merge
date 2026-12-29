@@ -1,5 +1,7 @@
 # PPT Merge
 
+2026-12-28 한쇼 배경 변경 기능 추가. SHOW 작업에서도 출력 슬라이드별 단색·이미지 배경 변경과 원래 배경 복원이 가능하다. 시험 실행 파일은 `dist/native-show-background/PPTMerge.exe`이며 [한쇼 배경 변경 구현 및 검증](docs/native_show_engine.md)을 참고하세요.
+
 2026-12-28 한쇼 네이티브 병합 (`codex/native-show-engine`): PPTX/PPTM을 먼저 열면 PowerPoint 작업, SHOW를 먼저 열면 한쇼 작업을 시작한다. 각각 해당 프로그램에서 직접 병합하고 PPTX 또는 SHOW로 저장한다. 작업 형식을 바꾸려면 새 작업을 선택한다. 브랜치 전용 실행 파일은 `dist/native-show-engine/PPTMerge.exe`이며, 한쇼 2022 검증 범위와 기능 제한은 [한쇼 네이티브 병합](docs/native_show_engine.md)을 참고하세요.
 
 2026-11-24 UI 점검 반영: 작업 목록 저장과 PPT 생성 상태를 구분하고 편집 후 변경 안내·이전 생성본 열기를 추가했습니다. 두 열이 들어갈 공간에 맞춰 나란히 보기를 전환하고 작은 창의 도구 줄을 압축했습니다. 긴 파일명은 앞뒤를 보존하고 선택한 이름을 따로 표시하며, 빈 화면에는 PPT 추가 버튼을 제공합니다. 좌하단 상태 문구에 실제 여백을 넣고 확대할 한 장만 1600px로 준비해 별도 캐시에 저장합니다. 최신 실행 파일은 `dist/gruvbox-pretendard-ui/PPTMerge.exe`입니다. [UI 보완 및 검증](docs/gruvbox_material_theme.md)을 참고하세요.
