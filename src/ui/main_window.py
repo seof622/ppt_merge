@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
+import logging
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -17,6 +18,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QHBoxLayout, QLabel, Q
 from src.ppt.thumbnail_service import ThumbnailProgress, ThumbnailResult, ThumbnailService
 from src.ui.background_previews import BackgroundPreviews
 from src.ui.display_scale import DisplayScale, scaled_stylesheet
+from src.ui.log_dialog import LogDialog
 from src.ui.slide_grid import ElidedLabel, SlideGrid
 from src.ui.source_panel import SourcePanel
 from src.ui.icons import icon
@@ -160,6 +162,15 @@ class MainWindow(QMainWindow):
         source_tools_label.setObjectName('mutedText')
         source_tools.addWidget(source_tools_label)
         source_tools.addStretch()
+        self._log_directory = cache_root.parent / "logs"
+        self._log_dialog: LogDialog | None = None
+        self.log_button = QToolButton()
+        self.log_button.setText("오류 로그")
+        self.log_button.setIcon(icon("file"))
+        self.log_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.log_button.setToolTip("오류·경고 및 실행 기록 보기")
+        self.log_button.clicked.connect(self._show_logs)
+        source_tools.addWidget(self.log_button)
         self.source_menu_button = QToolButton()
         self.source_menu_button.setIcon(icon('more'))
         self.source_menu_button.setToolTip('자료 제거·다시 읽기·도움말')
@@ -628,7 +639,7 @@ class MainWindow(QMainWindow):
         worker.prepared.connect(self._on_prepared, Qt.ConnectionType.QueuedConnection)
         worker.generated.connect(self._on_generated, Qt.ConnectionType.QueuedConnection)
         worker.progress.connect(self._on_generation_progress, Qt.ConnectionType.QueuedConnection)
-        worker.failed.connect(self._show_generation_error, Qt.ConnectionType.QueuedConnection)
+        worker.failed.connect(self._on_generation_failed, Qt.ConnectionType.QueuedConnection)
         worker.cancelled.connect(self._on_generation_cancelled, Qt.ConnectionType.QueuedConnection)
         worker.finished.connect(thread.quit, Qt.ConnectionType.QueuedConnection)
         worker.finished.connect(worker.deleteLater)
@@ -667,8 +678,14 @@ class MainWindow(QMainWindow):
                                  (f" · {event.completed}/{event.total}" if event.total else "…") +
                                  (f" · {Path(event.source_file).name}" if event.source_file else ""))
 
-    @Slot(str)
     def _show_generation_error(self, message: str) -> None:
+        # 작업 스레드가 처리하지 않는 저장 위치·결과 열기 오류도 기록한다.
+        logging.getLogger("ppt_merge.output").warning("%s", message)
+        self._on_generation_failed(message)
+
+    @Slot(str)
+    def _on_generation_failed(self, message: str) -> None:
+        self._mark_log_error()
         self._generation_outcome = message
         self.notice.setText(message)
         self.notice.setToolTip(message)
@@ -755,6 +772,15 @@ class MainWindow(QMainWindow):
         if self._closing and not self.is_busy:
             QTimer.singleShot(0, self.close)
 
+    def _mark_log_error(self) -> None:
+        self.log_button.setText("오류 로그 •")
+
+    def _show_logs(self) -> None:
+        if self._log_dialog is None:
+            self._log_dialog = LogDialog(self._log_directory, self)
+        self.log_button.setText("오류 로그")
+        self._log_dialog.show_errors()
+
     def _show_help(self) -> None:
         QMessageBox.information(
             self, "사용 안내", "자료 추가: Ctrl+O · 폴더 탐색: Ctrl+Shift+O\n"
@@ -766,6 +792,7 @@ class MainWindow(QMainWindow):
             "출력 편집: 드래그로 순서 변경 · Delete 삭제 · Ctrl+D 복제\n"
             "실행 취소: Ctrl+Z · 다시 실행: Ctrl+Y · 확대 보기: Space\n"
             "화면 배율 조절은 Ctrl+마우스 휠 또는 오른쪽 아래 슬라이더, 초기화는 Ctrl+0\n"
+            "왼쪽 아래 오류 로그에서 최근 오류와 실행 기록을 확인하세요.\n"
             "현재 PPT의 제목·본문 검색: 원본 영역 검색창\n\n"
             "저장(Ctrl+S)으로 결과를 PPTX 또는 SHOW로 저장하세요. 작업 목록은 자동 복원됩니다.")
 
@@ -881,6 +908,7 @@ class MainWindow(QMainWindow):
 
     @Slot(str, str)
     def _on_failed(self, path: str, message: str) -> None:
+        self._mark_log_error()
         key = os.path.normcase(path)
         state = self._sources.get(key)
         if state:
@@ -1056,6 +1084,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._closing = True
+        if self._log_dialog is not None:
+            self._log_dialog.close()
         self._save_timer.stop()
         self._save_workspace()
         self.source_panel.shutdown_search()
