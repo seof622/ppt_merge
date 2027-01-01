@@ -163,6 +163,18 @@ class SourcePanel(QFrame):
         desktop = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation)
         self.set_root(Path(desktop) if desktop and Path(desktop).is_dir() else Path.home())
 
+    def set_display_scale(self, scale: float) -> None:
+        self.setMinimumWidth(round(250 * scale))
+        self.layout().setContentsMargins(*([round(16 * scale)] * 4))
+        for panel in (self, self.browser_page, self.originals_panel):
+            panel.layout().setSpacing(round(12 * scale))
+        self.search_slot.setFixedHeight(self.search.sizeHint().height())
+        self.search_button.setFixedSize(QSize(36, 36) * scale)
+        self.search_button.setIconSize(QSize(20, 20) * scale)
+        self.originals_heading.setMinimumHeight(round(36 * scale))
+        for view in (self.tree, self.list, self.results):
+            view.setIconSize(QSize(18, 18) * scale)
+
     def _tab_changed(self, index):
         self._selection_origin = 'originals' if index == 0 else 'explorer'
         self.selection_changed.emit()

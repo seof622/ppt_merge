@@ -11,6 +11,7 @@ from src.models.presentation_model import PresentationInfo
 from src.models.slide_model import SlideItem
 from src.ui.slide_mime import SLIDE_MIME, make_slide_mime
 from src.ui.icons import icon
+from src.ui.display_scale import size_slide_panel
 from src.ui.slide_delegate import SlideCardDelegate, drag_image, slide_card_size
 from src.ui.slide_preview import open_preview
 
@@ -135,6 +136,7 @@ class SlideGrid(QWidget):
         self._search_text = {}
         self._usage_counts = {}
         self._compact_controls = False
+        self._short = False
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 16)
@@ -198,7 +200,7 @@ class SlideGrid(QWidget):
         self.view.setMovement(QListView.Movement.Static)
         self.view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.view.setIconSize(QSize(248, 144))
-        self.view.setSpacing(10)
+        self.view.setSpacing(8)
         self.view.setWordWrap(False)
         self.view.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.view.setUniformItemSizes(True)
@@ -273,15 +275,29 @@ class SlideGrid(QWidget):
         self.empty_add_button.setVisible(not loaded)
         self.drop_hint.setVisible(not loaded)
 
-    def set_compact(self, compact):
+    def set_display_scale(self, scale: float) -> None:
+        self.view.itemDelegate().scale = scale
+        self.search.setFixedHeight(round(36 * scale))
+        self.view.setSpacing(round(8 * scale))
+        self._size_controls()
+        self._resize_cards()
+
+    def _size_controls(self):
+        scale = self.view.itemDelegate().scale
+        compact = self._compact_controls
+        size_slide_panel(self.layout(), scale, compact, self._short)
+        self.zoom.setMaximumWidth(round((80 if compact else 110) * scale))
+
+    def set_compact(self, compact, short=False):
+        if self._short != short:
+            self._short = short
+            self._size_controls()
         if compact == self._compact_controls:
             return
         self._compact_controls = compact
-        self.layout().setContentsMargins(20, 12 if compact else 20, 20, 12 if compact else 16)
-        self.layout().setSpacing(8 if compact else 12)
+        self._size_controls()
         self.footer_layout.setDirection(QBoxLayout.Direction.LeftToRight if compact else QBoxLayout.Direction.TopToBottom)
         self.zoom_label.setVisible(not compact)
-        self.zoom.setMaximumWidth(80 if compact else 110)
         self.preview_button.setText('확대' if compact else '확대 보기')
         self._show_tools(bool(self._all_slides))
         self._selection_changed()
@@ -294,20 +310,20 @@ class SlideGrid(QWidget):
         self._resize_cards()
 
     def _resize_cards(self, *args):
-        width = self.zoom.value() if hasattr(self, 'zoom') else 240
+        scale = self.view.itemDelegate().scale
+        width = round((self.zoom.value() if hasattr(self, 'zoom') else 240) * scale)
         available = self.view.viewport().height() - 2 * self.view.spacing() - 4
         if available > 0:
-            width = min(width, max(80, int((available - 44) * 16 / 9)))
+            width = min(width, max(80, int((available - slide_card_size(0, scale=scale).height()) * 16 / 9)))
         # 좁은 패널에서도 카드의 좌우가 잘리지 않게 한다.
         width = min(width, max(100, self.view.viewport().width() - 2 * self.view.spacing() - 16))
-        if self._compact_controls and self.model.rowCount() >= 3 and self.view.viewport().width() >= 600:
+        if self._compact_controls and self.model.rowCount() >= 3 and self.view.viewport().width() >= 600 * scale:
             # 낮은 창에서는 세 장을 한 줄에 보여 주어 한 장만 다음 줄에 잘리지 않게 한다.
-            width = min(width, (self.view.viewport().width() - 6 * 8 - 6) // 3 - 12)
-        size = slide_card_size(width)
+            width = min(width, (self.view.viewport().width() - 6 * self.view.spacing() - 6) // 3 - 12)
+        size = slide_card_size(width, scale=scale)
         if self.model.card_size != size:
             self.model.card_size = size
             self.view.setIconSize(QSize(width, round(width * 9 / 16)))
-            self.view.setSpacing(8)
             self.view.doItemsLayout()
             self.view.viewport().update()
 
@@ -361,7 +377,7 @@ class SlideGrid(QWidget):
         self.count.setText(f"{self.model.rowCount()}장 · {selected}장 선택")
         self.add_button.setEnabled(selected > 0)
         self.add_button.setText((f'{selected}장 담기 →' if self._compact_controls else f'선택한 {selected}장 담기 →')
-                               if selected else '선택해서 담기 →')
+                               if selected else ('선택 담기' if self._compact_controls else '선택해서 담기 →'))
         self.preview_button.setEnabled(selected > 0)
 
     def add_selected(self) -> None:

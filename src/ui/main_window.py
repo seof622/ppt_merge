@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QHBoxLayout, QLabel, Q
 
 from src.ppt.thumbnail_service import ThumbnailProgress, ThumbnailResult, ThumbnailService
 from src.ui.background_previews import BackgroundPreviews
+from src.ui.display_scale import DisplayScale, scaled_stylesheet
 from src.ui.slide_grid import ElidedLabel, SlideGrid
 from src.ui.source_panel import SourcePanel
 from src.ui.icons import icon
@@ -43,11 +44,17 @@ class MainWindow(QMainWindow):
     def __init__(self, cache_root: Path,
                  service_factory: Callable[[], ThumbnailService] | None = None,
                  generation_service_factory: Callable[[], PowerPointService] | None = None, *,
-                 background_preview_factory: Callable[[], ThumbnailService] | None = None) -> None:
+                 background_preview_factory: Callable[[], ThumbnailService] | None = None,
+                 available_size: QSize | None = None) -> None:
         super().__init__()
         self.setWindowTitle("PPT Merge · 슬라이드 결합")
-        self.resize(1600, 900)
-        self.setMinimumSize(1000, 640)
+        self.setMinimumSize(800, 500)
+        initial_size = QSize(1600, 900)
+        if available_size is not None:
+            # Windows 작업 표시줄을 제외한 영역에서 창 테두리와 제목 표시줄 공간을 남긴다.
+            initial_size = initial_size.boundedTo(available_size - QSize(24, 48))
+        self.resize(initial_size)
+        self._scale = 1.0
         self.setAcceptDrops(True)
         self._service_factory = service_factory or (lambda: ThumbnailService(cache_root))
         self._work_mode: str | None = None
@@ -96,10 +103,10 @@ class MainWindow(QMainWindow):
         self.addToolBar(toolbar)
         brand = QLabel('PPT Merge')
         brand.setObjectName('appBrand')
-        toolbar.addWidget(brand)
+        self._brand_action = toolbar.addWidget(brand)
         self.work_mode_label = QLabel('작업 형식 선택 전')
         self.work_mode_label.setObjectName('mutedText')
-        toolbar.addWidget(self.work_mode_label)
+        self._work_mode_action = toolbar.addWidget(self.work_mode_label)
         toolbar.addSeparator()
         self.new_work_action = QAction('새 작업', self)
         self.new_work_action.triggered.connect(self.new_work)
@@ -205,7 +212,7 @@ class MainWindow(QMainWindow):
         workspace_layout = QVBoxLayout(self.workspace)
         workspace_layout.setContentsMargins(0, 0, 0, 0)
         workspace_layout.setSpacing(0)
-        mode_bar = QHBoxLayout()
+        mode_bar = self._mode_bar = QHBoxLayout()
         mode_bar.setContentsMargins(20, 14, 20, 14)
         self.mode_switch = QWidget()
         self.mode_switch.setObjectName('modeSwitch')
@@ -243,12 +250,13 @@ class MainWindow(QMainWindow):
         workspace_layout.addWidget(self.output_panel.footer_widget)
         splitter.addWidget(self.source_panel)
         splitter.addWidget(self.workspace)
-        splitter.setSizes([270, 1300])
+        self._sidebar_width = 270
+        splitter.setSizes([self._sidebar_width, 1300])
         splitter.setCollapsible(0, False)
         splitter.setCollapsible(1, False)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
-        splitter.splitterMoved.connect(lambda *_: self._apply_workspace_layout())
+        splitter.splitterMoved.connect(self._sidebar_moved)
         self.slide_grid.zoom.valueChanged.connect(lambda *_: self._apply_workspace_layout())
         self.output_panel.zoom.valueChanged.connect(lambda *_: self._apply_workspace_layout())
         layout.addWidget(splitter, 1)
@@ -296,6 +304,9 @@ class MainWindow(QMainWindow):
         self.cancel_button.clicked.connect(self.cancel_loading)
         self.cancel_button.hide()
         status.addPermanentWidget(self.cancel_button)
+        self.display_scale = DisplayScale(self, cache_root.parent / "settings.ini")
+        status.addPermanentWidget(self.display_scale)
+        self.display_scale.changed.connect(self._set_display_scale)
         self.source_panel.current_source_changed.connect(self._show_source)
         self.source_panel.selection_changed.connect(self._update_actions)
         self.source_panel.file_selected.connect(self._select_sidebar_file)
@@ -310,7 +321,35 @@ class MainWindow(QMainWindow):
         self.output_panel.model.modelReset.connect(self._output_changed)
         self.output_panel.model.feedback.connect(self._on_output_feedback)
         self._update_actions()
+        self.display_scale.restore(self.size())
         QTimer.singleShot(0, self._restore_workspace)
+
+    def _sidebar_moved(self, position: int, index: int) -> None:
+        self._sidebar_width = position / self._scale
+        self._apply_workspace_layout()
+
+    def _set_display_scale(self, percent: int) -> None:
+        scale = percent / 100
+        sidebar = round(self._sidebar_width * scale)
+        self._scale = scale
+        self.setStyleSheet(scaled_stylesheet(scale))
+        self.toolbar.setFixedHeight(round(64 * scale))
+        self.toolbar.setIconSize(QSize(18, 18) * scale)
+        for action in (self.file_add_action, self.add_action, self.new_work_action):
+            self.toolbar.widgetForAction(action).setFixedHeight(round(36 * scale))
+        for action in (self.undo_action, self.redo_action):
+            self.toolbar.widgetForAction(action).setFixedSize(QSize(36, 36) * scale)
+        for button in (self.generate_button, self.open_file_button, self.open_output_button):
+            button.setFixedHeight(round(36 * scale))
+            button.setIconSize(QSize(16, 16) * scale)
+        self.output_toggle_button.setFixedSize(QSize(32, 32) * scale)
+        self.output_toggle_button.setIconSize(QSize(16, 16) * scale)
+        self.source_panel.set_display_scale(scale)
+        self.slide_grid.set_display_scale(scale)
+        self.output_panel.set_display_scale(scale)
+        self._apply_workspace_layout()
+        self.sidebar_splitter.setSizes([sidebar, max(1, self.width() - sidebar - 25)])
+        QTimer.singleShot(0, self._apply_workspace_layout)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -332,9 +371,23 @@ class MainWindow(QMainWindow):
     def _apply_workspace_layout(self):
         if not hasattr(self, 'composer'):
             return
-        source_width = 2 * slide_card_size(self.slide_grid.zoom.value()).width() + 72
-        result_width = 2 * slide_card_size(self.output_panel.zoom.value(), True).width() + 72
+        scale = self._scale
+        self._brand_action.setVisible(self.width() >= 960 * scale)
+        self._work_mode_action.setVisible(self.width() >= 860 * scale)
+        style = (Qt.ToolButtonStyle.ToolButtonIconOnly if self.width() < 760 * scale
+                 else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        for action in (self.file_add_action, self.add_action):
+            self.toolbar.widgetForAction(action).setToolButtonStyle(style)
+        limit = max(self.source_panel.minimumWidth(), self.width() - round(510 * scale))
+        self.source_panel.setMaximumWidth(min(round(480 * scale), limit))
+        source_width = round((2 * slide_card_size(self.slide_grid.zoom.value()).width() + 72) * scale)
+        result_width = round((2 * slide_card_size(self.output_panel.zoom.value(), True).width() + 72) * scale)
         available = self.width() - self.source_panel.width() - 25
+        self.output_save_state.setVisible(available >= 440 * scale)
+        short = self.height() < 560 * scale
+        pad = round((4 if short else 14) * scale)
+        self._mode_bar.setContentsMargins(round(20 * scale), pad, round(20 * scale), pad)
+        self.output_panel.footer.setContentsMargins(16, 2 if short else 8, 16, 2 if short else 12)
         compact = available < source_width + result_width + self.composer.handleWidth()
         entering_wide = self._compact and not compact
         if compact != self._compact:
@@ -348,8 +401,8 @@ class MainWindow(QMainWindow):
         self.mode_buttons[self._view_mode].setChecked(True)
         self.slide_grid.setVisible(self._view_mode != 'result')
         self.output_panel.setVisible(self._view_mode != 'source')
-        self.slide_grid.set_compact(self.height() < 800)
-        self.output_panel.set_compact(self.height() < 800)
+        self.slide_grid.set_compact(self.height() < 800 * scale, short)
+        self.output_panel.set_compact(self.height() < 800 * scale, short)
         if entering_wide:
             self.composer.setSizes([source_width, result_width])
         self.output_toggle_action.setText('나란히 보기' if self._view_mode == 'result' and not compact else '원본 보기' if self._view_mode == 'result' else '결과 크게 보기')
@@ -712,6 +765,7 @@ class MainWindow(QMainWindow):
             "여러 항목 선택: Ctrl·Shift\n"
             "출력 편집: 드래그로 순서 변경 · Delete 삭제 · Ctrl+D 복제\n"
             "실행 취소: Ctrl+Z · 다시 실행: Ctrl+Y · 확대 보기: Space\n"
+            "화면 배율 조절은 Ctrl+마우스 휠 또는 오른쪽 아래 슬라이더, 초기화는 Ctrl+0\n"
             "현재 PPT의 제목·본문 검색: 원본 영역 검색창\n\n"
             "저장(Ctrl+S)으로 결과를 PPTX 또는 SHOW로 저장하세요. 작업 목록은 자동 복원됩니다.")
 

@@ -61,7 +61,7 @@ def main() -> int:
     window_frame = install_window_frame_theme(app)
     logger = logging.getLogger("ppt_merge.app")
     try:
-        window = MainWindow(ROOT / "cache")
+        window = MainWindow(ROOT / "cache", available_size=app.primaryScreen().availableGeometry().size())
         window.show()
         if args.package_check:
             from src.utils.package_check import start_package_check

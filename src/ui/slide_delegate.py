@@ -10,9 +10,9 @@ from src.ui.theme import (ACCENT, BORDER, MUTED, TEXT, BADGE_SURFACE, BADGE_TEXT
                           TEXT_WEIGHT, EMPHASIS_WEIGHT)
 
 
-def slide_card_size(width: int, output: bool = False) -> QSize:
+def slide_card_size(width: int, output: bool = False, scale: float = 1.0) -> QSize:
     """원본에는 제목 한 줄, 결과에는 출처 한 줄의 공간을 확보한다."""
-    return QSize(width + 12, round(width * 9 / 16) + (62 if output else 44))
+    return QSize(width + 12, round(width * 9 / 16) + 10 + round((52 if output else 34) * scale))
 
 
 def drag_image(model, index, count):
@@ -35,6 +35,7 @@ class SlideCardDelegate(QStyledItemDelegate):
     def __init__(self, parent=None, output=False):
         super().__init__(parent)
         self.output = output
+        self.scale = 1.0
 
     def paint(self, painter, option, index):
         model = index.model()
@@ -67,16 +68,16 @@ class SlideCardDelegate(QStyledItemDelegate):
                             2 if selected or focused else 1))
         painter.drawRoundedRect(frame, 5, 5)
         font = QFont(option.font)
-        font.setPixelSize(CARD_LABEL_SIZE)
+        font.setPixelSize(round(CARD_LABEL_SIZE * self.scale))
         font.setWeight(QFont.Weight(TEXT_WEIGHT))
         painter.setFont(font)
         number = index.row() + 1 if self.output else slide.slide_index
-        number_width = max(26, painter.fontMetrics().horizontalAdvance(str(number)) + 10)
-        caption = QRect(image_rect.left(), image_rect.bottom() + 10, image_rect.width(), 22)
+        number_width = max(round(26 * self.scale), painter.fontMetrics().horizontalAdvance(str(number)) + 10)
+        caption = QRect(image_rect.left(), image_rect.bottom() + 10, image_rect.width(), round(22 * self.scale))
         painter.setPen(QColor(ACCENT if selected else MUTED))
         painter.drawText(QRect(caption.left(), caption.top(), number_width, caption.height()),
                          Qt.AlignmentFlag.AlignVCenter, f'{number:02d}')
-        font.setPixelSize(CARD_TITLE_SIZE)
+        font.setPixelSize(round(CARD_TITLE_SIZE * self.scale))
         font.setWeight(QFont.Weight(EMPHASIS_WEIGHT))
         painter.setFont(font)
         painter.setPen(QColor(TEXT))
@@ -85,26 +86,27 @@ class SlideCardDelegate(QStyledItemDelegate):
                          painter.fontMetrics().elidedText(slide.title or '슬라이드',
                                                          Qt.TextElideMode.ElideRight, title_rect.width()))
         if self.output:
-            font.setPixelSize(CARD_DETAIL_SIZE)
+            font.setPixelSize(round(CARD_DETAIL_SIZE * self.scale))
             font.setWeight(QFont.Weight(TEXT_WEIGHT))
             painter.setFont(font)
             painter.setPen(QColor(MUTED))
             detail = f'{Path(slide.source_file_name).stem} · 원본 {slide.slide_index}'
             if slide.background is not None:
                 detail = f'{model.background_preview_text(slide)} · {detail}'
-            detail_rect = QRect(caption.left(), caption.bottom(), caption.width(), 20)
+            detail_rect = QRect(caption.left(), caption.bottom(), caption.width(), round(20 * self.scale))
             painter.drawText(detail_rect, Qt.AlignmentFlag.AlignVCenter,
                              painter.fontMetrics().elidedText(detail, Qt.TextElideMode.ElideRight,
                                                              detail_rect.width()))
         else:
             count = getattr(model, 'usage_counts', {}).get((slide.source_file, slide.slide_id), 0)
             if count:
-                font.setPixelSize(CARD_BADGE_SIZE)
+                font.setPixelSize(round(CARD_BADGE_SIZE * self.scale))
                 font.setWeight(QFont.Weight(EMPHASIS_WEIGHT))
                 painter.setFont(font)
                 label = f'담김 {count}'
                 badge_width = painter.fontMetrics().horizontalAdvance(label) + 16
-                badge = QRect(image_rect.left() + 6, image_rect.bottom() - 26, badge_width, 21)
+                height = round(21 * self.scale)
+                badge = QRect(image_rect.left() + 6, image_rect.bottom() - height - 5, badge_width, height)
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor(BADGE_SURFACE))
                 painter.drawRoundedRect(badge, 5, 5)

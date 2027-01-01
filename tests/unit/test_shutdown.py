@@ -36,8 +36,8 @@ with tempfile.TemporaryDirectory() as directory:
     source = root / 'sample.pptx'
     source.write_bytes(b'fake')
     class SmokeWindow(MainWindow):
-        def __init__(self, cache_root):
-            super().__init__(cache_root, FakeServiceFactory(image, delay=0))
+        def __init__(self, cache_root, **kwargs):
+            super().__init__(cache_root, FakeServiceFactory(image, delay=0), **kwargs)
             self.timer = QTimer(self)
             self.timer.setInterval(10)
             self.timer.timeout.connect(self.finish_when_ready)

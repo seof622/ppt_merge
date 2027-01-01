@@ -20,6 +20,7 @@ from src.ui.icons import icon, icon_button
 from src.ui.theme import (ACCENT, MUTED, BADGE_TEXT, OUTPUT_SURFACE,
                           DROP_SURFACE, DROP_BORDER, SURFACE, CARD_TITLE_SIZE, CARD_LABEL_SIZE,
                           TEXT_WEIGHT, EMPHASIS_WEIGHT)
+from src.ui.display_scale import size_slide_panel
 from src.ui.slide_delegate import SlideCardDelegate, drag_image, slide_card_size
 from src.ui.slide_preview import open_preview
 
@@ -224,11 +225,13 @@ class OutputListView(QListView):
         model = self.model()
         if model is None:
             return
-        width = min(self.thumbnail_width, max(100, self.viewport().width() - 2 * self.spacing() - 16))
-        if not self.isWrapping():
-            available = self.viewport().height() - 2 * self.spacing() - 4
-            width = min(width, max(100, int((available - 62) * 16 / 9)))
-        size = slide_card_size(width, output=True)
+        scale = self.itemDelegate().scale
+        width = min(round(self.thumbnail_width * scale), max(100, self.viewport().width() - 2 * self.spacing() - 16))
+        available = self.viewport().height() - 2 * self.spacing() - 4
+        if available > 0:
+            details = slide_card_size(0, output=True, scale=scale).height()
+            width = min(width, max(80, int((available - details) * 16 / 9)))
+        size = slide_card_size(width, output=True, scale=scale)
         if model.card_size != size:
             model.card_size = size
             self.setIconSize(QSize(width, round(width * 9 / 16)))
@@ -454,6 +457,7 @@ class OutputPanel(QWidget):
         self._background_directory = background_directory
         self.setObjectName("outputPanel")
         self._compact_controls = False
+        self._short = False
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
         layout = QVBoxLayout(self)
@@ -594,12 +598,31 @@ class OutputPanel(QWidget):
         self.footer.addStretch(1)
         self._update_actions()
 
-    def set_compact(self, compact):
+    def set_display_scale(self, scale: float) -> None:
+        self.view.itemDelegate().scale = scale
+        self.view.setSpacing(round(8 * scale))
+        self.zoom.setMaximumWidth(round(100 * scale))
+        for button in (*self.tool_buttons.values(), self.more_button, self.clear_button):
+            width = 72 if button.text() else 36
+            button.setFixedSize(QSize(width, 36) * scale)
+            button.setIconSize(QSize(20, 20) * scale)
+        self._size_controls()
+        self._update_move_buttons()
+        self.view._resize_cards()
+
+    def _size_controls(self):
+        scale = self.view.itemDelegate().scale
+        compact = self._compact_controls
+        size_slide_panel(self.layout(), scale, compact, self._short)
+
+    def set_compact(self, compact, short=False):
+        if self._short != short:
+            self._short = short
+            self._size_controls()
         if self._compact_controls == compact:
             return
         self._compact_controls = compact
-        self.layout().setContentsMargins(20, 12 if compact else 20, 20, 12 if compact else 16)
-        self.layout().setSpacing(8 if compact else 12)
+        self._size_controls()
         if compact:
             self.count_row.removeWidget(self.count)
             self.header.insertWidget(1, self.count)
@@ -612,7 +635,10 @@ class OutputPanel(QWidget):
         super().resizeEvent(event)
         if not hasattr(self, "more_button"):
             return
-        compact = self.width() < 680
+        self._update_move_buttons()
+
+    def _update_move_buttons(self):
+        compact = self.width() < 680 * self.view.itemDelegate().scale
         for key in ("up", "down", "first", "last"):
             self.tool_buttons[key].setVisible(not compact)
         self.more_button.setVisible(compact)
