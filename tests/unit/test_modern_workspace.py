@@ -9,8 +9,9 @@ from zipfile import ZipFile
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QMessageBox
 from src.models.presentation_model import PresentationInfo
-from src.models.slide_model import SlideItem
+from src.models.slide_model import SlideBackground, SlideItem
 from src.ui.main_window import MainWindow
 from src.ui.slide_preview import SlidePreview
 from src.ui.slide_mime import make_slide_mime
@@ -33,6 +34,38 @@ class ModernWorkspaceTests(unittest.TestCase):
         self.window.show()
         self.app.processEvents()
         fixture.wait_until(lambda: not self.window.is_loading and not self.window._restoring)
+
+    def test_first_file_locks_native_mode_until_new_work(self):
+        show = self.root / '한쇼.show'
+        show.write_bytes(b'fake')
+        self.window.add_sources([show, self.a])
+        fixture.wait_until(lambda: not self.window.is_loading)
+        self.assertEqual(self.window._work_mode, 'show')
+        self.assertEqual([state.path for state in self.window._sources.values()], [str(show)])
+        self.assertEqual(self.window.generate_button.text(), 'SHOW로 저장')
+        self.assertTrue(self.window.output_panel.background_button.isEnabled())
+        self.window.output_panel.add_slides(self.window.slide_grid.model.slides)
+        panel = self.window.output_panel
+        panel.select_rows([1])
+        panel._change_background(SlideBackground(color='#123456'), False)
+        self.assertIsNone(panel.output_slides[0].background)
+        self.assertEqual(panel.output_slides[1].background.color, '#123456')
+        panel._change_background(None, False)
+        self.assertIsNone(panel.output_slides[1].background)
+        self.window.clear_sources()
+        self.window.add_sources([self.a])
+        self.assertFalse(self.window._sources)
+        self.assertEqual(len(self.window.output_panel.output_slides), 3)
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.StandardButton.Yes):
+            self.window.new_work()
+        self.assertIsNone(self.window._work_mode)
+        self.assertFalse(self.window.output_panel.output_slides)
+        self.assertFalse(self.window.output_panel.model.undo_stack.canUndo())
+        self.load(self.a)
+        self.assertEqual(self.window._work_mode, 'ppt')
+        self.window.add_sources([show])
+        self.assertEqual(len(self.window._sources), 1)
+        self.assertTrue(self.window.output_panel.background_button.isEnabled())
 
     def test_undo_redo_keeps_duplicates_selection_and_invalidates_drag(self):
         self.load(self.a)

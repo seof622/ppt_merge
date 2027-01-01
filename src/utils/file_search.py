@@ -6,6 +6,7 @@ import logging
 import os
 from pathlib import Path
 import time
+from src.ppt.formats import SOURCE_SUFFIXES
 
 
 LOGGER = logging.getLogger("ppt_merge.file_search")
@@ -13,7 +14,7 @@ LOGGER = logging.getLogger("ppt_merge.file_search")
 
 def is_presentation(path: str | Path) -> bool:
     value = Path(path)
-    return value.suffix.casefold() in (".pptx", ".pptm") and not value.name.startswith("~$")
+    return value.suffix.casefold() in SOURCE_SUFFIXES and not value.name.startswith("~$")
 
 
 @dataclass(frozen=True)

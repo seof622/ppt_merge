@@ -22,6 +22,7 @@ from src.ppt.presentation_manager import PresentationManager
 from src.ppt.background_preservation import restore_slide_backgrounds
 from src.ppt.slide_background import validate_background_image
 from src.ppt.source_validation import file_hash, fingerprint, revision, validate_source
+from src.ppt.formats import POWERPOINT_SUFFIXES
 
 LOGGER = logging.getLogger("ppt_merge.generation")
 P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
@@ -80,6 +81,9 @@ def _same_path(left: Path, right: Path) -> bool:
 class PowerPointService:
     """호출한 작업 스레드 안에서만 COM을 사용한다."""
 
+    source_suffixes = POWERPOINT_SUFFIXES
+    output_suffix = ".pptx"
+
     def __init__(self, backend_factory: Callable[[], GenerationBackend] = PresentationManager,
                  work_root: Path | None = None) -> None:
         self._backend_factory = backend_factory
@@ -92,8 +96,8 @@ class PowerPointService:
         if not selection:
             raise GenerationError("출력 목록에 슬라이드를 먼저 담아 주세요.")
         path = output.resolve()
-        if path.suffix.lower() != ".pptx" or not path.parent.is_dir() or path.is_dir():
-            raise GenerationError("존재하는 폴더에 PPTX 저장 경로를 선택하세요.")
+        if path.suffix.lower() != self.output_suffix or not path.parent.is_dir() or path.is_dir():
+            raise GenerationError(f"존재하는 폴더에 {self.output_suffix[1:].upper()} 저장 경로를 선택하세요.")
         if path.exists() and not overwrite:
             raise GenerationError("같은 이름의 파일이 있습니다. 다른 이름을 선택하거나 덮어쓰기를 확인하세요.")
         try:
@@ -101,6 +105,8 @@ class PowerPointService:
             groups: dict[Path, list[SlideItem]] = {}
             for slide in selection:
                 source = Path(slide.source_file).resolve()
+                if source.suffix.lower() not in self.source_suffixes:
+                    raise GenerationError("같은 작업 형식의 원본만 병합할 수 있습니다.")
                 if _same_path(source, path):
                     raise GenerationError("원본 PowerPoint 파일에는 저장할 수 없습니다. 다른 경로를 선택하세요.")
                 groups.setdefault(source, []).append(slide)
@@ -116,16 +122,9 @@ class PowerPointService:
                     raise SourceChangedError(
                         f"원본 확인 정보가 없거나 파일이 변경되었습니다: {source.name}\n"
                         "‘다시 읽기’ 후 기존 출력 항목을 삭제하고 슬라이드를 다시 담아 주세요.")
-                with ZipFile(source) as archive:
-                    xml = ET.fromstring(archive.read("ppt/presentation.xml"))
-                size = xml.find(P + "sldSz")
-                ids = xml.find(P + "sldIdLst")
-                if size is None or ids is None:
-                    raise GenerationError(f"슬라이드 정보를 읽지 못했습니다: {source.name}")
-                width, height = int(size.attrib["cx"]) / 12700, int(size.attrib["cy"]) / 12700
+                width, height, slide_ids = self._source_metadata(source, cancel)
                 if not all(math.isfinite(v) and v > 0 for v in (width, height)):
                     raise GenerationError("슬라이드 크기가 올바르지 않습니다.")
-                slide_ids = [int(element.attrib["id"]) for element in ids]
                 for item in items:
                     if (type(item.slide_index) is not int or not 1 <= item.slide_index <= len(slide_ids)
                             or slide_ids[item.slide_index - 1] != item.slide_id):
@@ -143,6 +142,16 @@ class PowerPointService:
             LOGGER.exception("PPT 생성 준비 실패")
             raise GenerationError("원본이나 저장 경로를 확인하지 못했습니다. 경로·권한과 로그를 확인하세요.") from error
 
+    def _source_metadata(self, source: Path, cancel: CancelCallback | None) -> tuple[float, float, list[int]]:
+        with ZipFile(source) as archive:
+            xml = ET.fromstring(archive.read("ppt/presentation.xml"))
+        size = xml.find(P + "sldSz")
+        ids = xml.find(P + "sldIdLst")
+        if size is None or ids is None:
+            raise GenerationError(f"슬라이드 정보를 읽지 못했습니다: {source.name}")
+        return (int(size.attrib["cx"]) / 12700, int(size.attrib["cy"]) / 12700,
+                [int(element.attrib["id"]) for element in ids])
+
     def generate(self, plan: GenerationPlan, *, allow_mixed_sizes: bool = False,
                  progress: ProgressCallback | None = None,
                  cancel: CancelCallback | None = None) -> GenerationResult:
@@ -153,6 +162,9 @@ class PowerPointService:
         if plan.mixed_sizes and not allow_mixed_sizes:
             raise GenerationError("슬라이드 크기가 다릅니다. 첫 출력 슬라이드 크기 사용을 확인해야 합니다.")
         path = Path(plan.output_path)
+        if (path.suffix.lower() != self.output_suffix
+                or any(Path(s.source_file).suffix.lower() not in self.source_suffixes for s in plan.slides)):
+            raise GenerationError("같은 작업 형식의 원본과 저장 경로를 선택하세요.")
         started = time.perf_counter()
         LOGGER.info("PPT 생성 시작 원본=%s 출력=%s장 경로=%s", len(plan.sources), len(plan.slides), path)
         try:
@@ -162,7 +174,7 @@ class PowerPointService:
             self._check_output(plan, cancel)
             # Office가 OneDrive 경로를 클라우드 URL로 바꾸지 않도록 로컬 임시 폴더에 저장한다.
             with tempfile.TemporaryDirectory(prefix="ppt_merge-", dir=self._work_root) as folder:
-                temporary = Path(folder) / "result.pptx"
+                temporary = Path(folder) / f"result{self.output_suffix}"
                 first = plan.sources[0]
                 report("opening")
                 with self._backend_factory() as backend:
@@ -173,13 +185,11 @@ class PowerPointService:
                 report("verifying", len(plan.slides))
                 self._check_sources(plan, cancel)
                 self._check_background_images(plan.slides, cancel)
-                restored = restore_slide_backgrounds(plan.slides, temporary, cancel)
-                LOGGER.info("원본 개별 배경 복원 %s장", restored)
-                self._verify_result(temporary, len(plan.slides))
+                self._finalize_result(plan, temporary, cancel)
                 self._check_output(plan, cancel)
                 # 최종 교체는 출력과 같은 볼륨에서 수행하므로 다른 드라이브에도 안전하게 저장한다.
                 with tempfile.TemporaryDirectory(prefix=".ppt_merge-", dir=path.parent) as publish_folder:
-                    staged = Path(publish_folder) / "result.pptx"
+                    staged = Path(publish_folder) / f"result{self.output_suffix}"
                     report("publishing", len(plan.slides))
                     self._copy_result(temporary, staged, cancel)
                     self._check_sources(plan, cancel)
@@ -244,3 +254,8 @@ class PowerPointService:
             slides = xml.find(P + "sldIdLst")
             if slides is None or len(slides) != count or archive.testzip() is not None:
                 raise GenerationError("생성된 PPT의 슬라이드 수 또는 파일 무결성이 올바르지 않습니다.")
+
+    def _finalize_result(self, plan: GenerationPlan, path: Path, cancel: CancelCallback | None) -> None:
+        restored = restore_slide_backgrounds(plan.slides, path, cancel)
+        LOGGER.info("원본 개별 배경 복원 %s장", restored)
+        self._verify_result(path, len(plan.slides))

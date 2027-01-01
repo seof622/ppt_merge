@@ -53,6 +53,7 @@ def main() -> int:
     parser.add_argument("sources", nargs="*", type=Path)
     parser.add_argument("--package-check", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--package-check-all-slides", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--package-check-background", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     configure_logging(ROOT / "logs")
     app = QApplication(sys.argv[:1])
@@ -65,7 +66,7 @@ def main() -> int:
         if args.package_check:
             from src.utils.package_check import start_package_check
             start_package_check(app, window, args.package_check, args.sources, ROOT,
-                                all_slides=args.package_check_all_slides)
+                                all_slides=args.package_check_all_slides, background=args.package_check_background)
         elif args.sources:
             QTimer.singleShot(0, lambda: window.add_sources(args.sources))
         logger.info("앱 시작 frozen=%s 데이터=%s 실행파일=%s", getattr(sys, "frozen", False), ROOT, sys.executable)

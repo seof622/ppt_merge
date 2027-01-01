@@ -26,6 +26,8 @@ from src.utils.path_preferences import PathPreferences
 from src.utils.workspace_store import WorkspaceStore
 from src.workers.ppt_worker import PptWorker, GenerationWorker
 from src.ppt.powerpoint_service import (PowerPointService, GenerationPlan, GenerationProgress, GenerationResult)
+from src.ppt.hanshow_service import HanShowService
+from src.ppt.formats import presentation_mode
 
 
 @dataclass
@@ -48,6 +50,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1000, 640)
         self.setAcceptDrops(True)
         self._service_factory = service_factory or (lambda: ThumbnailService(cache_root))
+        self._work_mode: str | None = None
         self._sources: dict[str, SourceState] = {}
         self._pending: list[str] = []
         self._active: tuple[str, ...] = ()
@@ -55,7 +58,8 @@ class MainWindow(QMainWindow):
         self._worker: PptWorker | None = None
         self._closing = False
         self._loading_cancelling = False
-        self._generation_factory = generation_service_factory or PowerPointService
+        self._generation_factory = generation_service_factory or (
+            lambda: HanShowService() if self._work_mode == "show" else PowerPointService())
         self._generation_thread: QThread | None = None
         self._generation_worker: GenerationWorker | None = None
         self._prepared_plan: GenerationPlan | None = None
@@ -93,8 +97,14 @@ class MainWindow(QMainWindow):
         brand = QLabel('PPT Merge')
         brand.setObjectName('appBrand')
         toolbar.addWidget(brand)
+        self.work_mode_label = QLabel('작업 형식 선택 전')
+        self.work_mode_label.setObjectName('mutedText')
+        toolbar.addWidget(self.work_mode_label)
         toolbar.addSeparator()
-        self.file_add_action = QAction(icon('add-file'), 'PPT 추가', self)
+        self.new_work_action = QAction('새 작업', self)
+        self.new_work_action.triggered.connect(self.new_work)
+        toolbar.addAction(self.new_work_action)
+        self.file_add_action = QAction(icon('add-file'), '자료 추가', self)
         self.file_add_action.setShortcut(QKeySequence.StandardKey.Open)
         self.file_add_action.triggered.connect(self.choose_presentations)
         toolbar.addAction(self.file_add_action)
@@ -357,12 +367,13 @@ class MainWindow(QMainWindow):
     def _update_save_state(self):
         generated = self._last_saved_result is not None
         dirty = generated and tuple(self.output_panel.output_slides) != self._saved_sequence
-        self.generate_button.setText('PPT 다시 생성' if dirty else 'PPT로 저장')
-        self.open_file_button.setText('이전 생성본 열기' if dirty else '생성한 PPT 열기')
-        self.output_save_state.setText('PPT 변경 사항 있음' if dirty else 'PPT 생성 완료' if generated else 'PPT 생성 전')
+        kind = 'SHOW' if self._work_mode == 'show' else 'PPT'
+        self.generate_button.setText(f'{kind} 다시 생성' if dirty else f'{kind}로 저장')
+        self.open_file_button.setText('이전 생성본 열기' if dirty else f'생성한 {kind} 열기')
+        self.output_save_state.setText(f'{kind} 변경 사항 있음' if dirty else f'{kind} 생성 완료' if generated else f'{kind} 생성 전')
         self.output_save_state.setToolTip(
-            '작업 목록은 자동 저장되지만 PPT 파일에는 다시 생성해야 반영됩니다.' if dirty
-            else self._last_saved_result.output_path if generated else '슬라이드를 담은 뒤 PPT로 저장하세요.')
+            f'작업 목록은 자동 저장되지만 {kind} 파일에는 다시 생성해야 반영됩니다.' if dirty
+            else self._last_saved_result.output_path if generated else f'슬라이드를 담은 뒤 {kind}로 저장하세요.')
 
     def _schedule_workspace_save(self):
         if not self._restoring:
@@ -476,14 +487,15 @@ class MainWindow(QMainWindow):
             self._background_previews.cancel()
             return
         path = Path(self._last_saved_result.output_path)
+        program = '한쇼' if path.suffix.lower() == '.show' else 'PowerPoint'
         if not path.is_file():
-            self._show_generation_error("저장한 PPT 파일을 찾을 수 없습니다. 파일이 이동되거나 삭제되었는지 확인하세요.")
+            self._show_generation_error("저장한 결과 파일을 찾을 수 없습니다. 파일이 이동되거나 삭제되었는지 확인하세요.")
             self._update_actions()
         elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
-            self._show_generation_error(f"PPT 파일을 열지 못했습니다. PowerPoint 연결 설정을 확인하세요: {path}")
+            self._show_generation_error(f"결과 파일을 열지 못했습니다. {program} 연결 설정을 확인하세요: {path}")
         else:
             self.notice.hide()
-            self.status_text.setText("PPT 파일 열기를 요청했습니다. 다시 생성하려면 PowerPoint를 닫아 주세요.")
+            self.status_text.setText(f"결과 파일 열기를 요청했습니다. 다시 생성하려면 {program}를 닫아 주세요.")
 
     def _open_output_folder(self) -> None:
         if self.is_busy or self._closing or self._last_saved_result is None:
@@ -498,15 +510,21 @@ class MainWindow(QMainWindow):
     def choose_output(self) -> None:
         if self.is_busy or self._closing or self._restoring or not self.output_panel.output_slides:
             return
+        show = self._work_mode == 'show'
+        suffix = '.show' if show else '.pptx'
+        program = '한쇼' if show else 'PowerPoint'
+        suggested = str(Path(self._path_preferences.output_path(self.source_panel.root_path)).with_suffix(suffix))
         filename, _ = QFileDialog.getSaveFileName(
-            self, "새 PowerPoint 저장",
-            self._path_preferences.output_path(self.source_panel.root_path), "PowerPoint (*.pptx)",
+            self, f"새 {program} 저장", suggested, f"{program} (*{suffix})",
             options=QFileDialog.Option.DontConfirmOverwrite)
         if not filename:
             return
         path = Path(filename)
         if not path.suffix:
-            path = path.with_suffix(".pptx")
+            path = path.with_suffix(suffix)
+        if path.suffix.lower() != suffix:
+            self._show_generation_error(f"현재 작업 결과는 {suffix.upper()} 형식으로 저장하세요.")
+            return
         originals = [state.path for state in self._sources.values()]
         originals += [slide.source_file for slide in self.output_panel.output_slides]
         if any(os.path.normcase(str(Path(source).resolve())) == os.path.normcase(str(path.resolve()))
@@ -562,7 +580,7 @@ class MainWindow(QMainWindow):
         worker.finished.connect(thread.quit, Qt.ConnectionType.QueuedConnection)
         worker.finished.connect(worker.deleteLater)
         thread.finished.connect(self._generation_finished, Qt.ConnectionType.QueuedConnection)
-        self.status_text.setText("PPT 생성 작업을 준비합니다…")
+        self.status_text.setText("SHOW 생성 작업을 준비합니다…" if self._work_mode == 'show' else "PPT 생성 작업을 준비합니다…")
         self._update_actions()
         thread.start()
 
@@ -576,7 +594,8 @@ class MainWindow(QMainWindow):
         self._last_saved_result = result
         self._saved_sequence = tuple(self.output_panel.output_slides)
         self._path_preferences.remember_output(result.output_path)
-        self.open_file_button.setToolTip(f"{result.output_path}\n다시 생성하려면 PowerPoint를 닫아 주세요.")
+        program = '한쇼' if self._work_mode == 'show' else 'PowerPoint'
+        self.open_file_button.setToolTip(f"{result.output_path}\n다시 생성하려면 {program}를 닫아 주세요.")
         self.open_output_button.setToolTip(f"{Path(result.output_path).name}\n{Path(result.output_path).parent}")
         self._generation_outcome = f"저장 완료 · {result.slide_count}장 · {result.output_path}"
         self._update_save_state()
@@ -585,11 +604,13 @@ class MainWindow(QMainWindow):
     def _on_generation_progress(self, event: GenerationProgress) -> None:
         if self._generation_cancelling or self._closing:
             return
-        labels = {"checking": "원본 확인", "opening": "PowerPoint 시작", "copying": "슬라이드 결합",
-                  "saving": "PPT 저장", "saved": "PowerPoint 정리", "verifying": "결과 확인", "publishing": "결과 파일 저장", "completed": "저장 완료"}
+        program = '한쇼' if self._work_mode == 'show' else 'PowerPoint'
+        kind = 'SHOW' if self._work_mode == 'show' else 'PPT'
+        labels = {"checking": "원본 확인", "opening": f"{program} 시작", "copying": "슬라이드 결합",
+                  "saving": f"{kind} 저장", "saved": f"{program} 정리", "verifying": "결과 확인", "publishing": "결과 파일 저장", "completed": "저장 완료"}
         self.progress_bar.setRange(0, event.total if event.stage in ("checking", "copying", "completed") else 0)
         self.progress_bar.setValue(event.completed)
-        self.status_text.setText(labels.get(event.stage, "PPT 생성") +
+        self.status_text.setText(labels.get(event.stage, f"{kind} 생성") +
                                  (f" · {event.completed}/{event.total}" if event.total else "…") +
                                  (f" · {Path(event.source_file).name}" if event.source_file else ""))
 
@@ -602,7 +623,7 @@ class MainWindow(QMainWindow):
 
     @Slot()
     def _on_generation_cancelled(self) -> None:
-        self._generation_outcome = "PPT 생성을 취소했습니다."
+        self._generation_outcome = "SHOW 생성을 취소했습니다." if self._work_mode == 'show' else "PPT 생성을 취소했습니다."
 
     @Slot()
     def _generation_finished(self) -> None:
@@ -653,9 +674,10 @@ class MainWindow(QMainWindow):
     def choose_presentations(self):
         if self._closing or self.is_generating or self._restoring:
             return
-        files, _ = QFileDialog.getOpenFileNames(self, '추가할 PowerPoint 선택',
+        filters = {'show': '한쇼 (*.show)', 'ppt': 'PowerPoint (*.pptx *.pptm)'}
+        files, _ = QFileDialog.getOpenFileNames(self, '추가할 프레젠테이션 선택',
                                                 str(self.source_panel.root_path),
-                                                'PowerPoint (*.pptx *.pptm)')
+                                                filters.get(self._work_mode, '프레젠테이션 (*.pptx *.pptm *.show);;PowerPoint (*.pptx *.pptm);;한쇼 (*.show)'))
         if files:
             self.source_panel.show_loaded()
             self.add_sources(files)
@@ -682,29 +704,38 @@ class MainWindow(QMainWindow):
 
     def _show_help(self) -> None:
         QMessageBox.information(
-            self, "사용 안내", "PPT 추가: Ctrl+O · 폴더 탐색: Ctrl+Shift+O\n"
+            self, "사용 안내", "자료 추가: Ctrl+O · 폴더 탐색: Ctrl+Shift+O\n"
+            "첫 파일에 따라 PowerPoint 또는 한쇼 작업 시작 · 형식을 바꾸려면 새 작업 선택\n"
+            "SHOW 병합 중에는 한쇼 창이 열리며 슬라이드 복사에 클립보드를 사용합니다.\n"
             "원본 선택: 왼쪽 폴더 펼치기 · PPT 클릭 · 파일 끌어 놓기\n"
             "슬라이드 담기: 선택한 장 담기 · 더블클릭 · 결과 영역에 끌어 놓기\n"
             "여러 항목 선택: Ctrl·Shift\n"
             "출력 편집: 드래그로 순서 변경 · Delete 삭제 · Ctrl+D 복제\n"
             "실행 취소: Ctrl+Z · 다시 실행: Ctrl+Y · 확대 보기: Space\n"
             "현재 PPT의 제목·본문 검색: 원본 영역 검색창\n\n"
-            "PPT로 저장(Ctrl+S)으로 결과를 저장하세요. 작업 목록은 자동 복원됩니다.")
+            "저장(Ctrl+S)으로 결과를 PPTX 또는 SHOW로 저장하세요. 작업 목록은 자동 복원됩니다.")
 
     def add_sources(self, paths: Iterable[str | Path]) -> None:
         if self._closing or self.is_generating:
             return
         rejected = []
+        incompatible = []
         added = []
         for value in paths:
             try:
                 path = Path(value).resolve()
-                if path.suffix.lower() not in (".pptx", ".pptm") or not path.is_file():
+                mode = presentation_mode(path)
+                if mode is None or not path.is_file():
                     rejected.append(str(value))
                     continue
             except OSError:
                 rejected.append(str(value))
                 continue
+            if self._work_mode is not None and mode != self._work_mode:
+                incompatible.append(str(path))
+                continue
+            if self._work_mode is None:
+                self._work_mode = mode
             key = os.path.normcase(str(path))
             if key in self._sources:
                 continue
@@ -712,9 +743,14 @@ class MainWindow(QMainWindow):
             self.source_panel.add_source(key, str(path))
             self._pending.append(key)
             added.append(key)
-        if rejected:
-            self.notice.setText(f"추가하지 못한 파일 {len(rejected)}개: 존재하는 PPTX 또는 PPTM 파일을 선택하세요.")
-            self.notice.setToolTip("\n".join(rejected))
+        if rejected or incompatible:
+            messages = []
+            if rejected:
+                messages.append(f"추가하지 못한 파일 {len(rejected)}개: 존재하는 PPTX, PPTM 또는 SHOW 파일을 선택하세요.")
+            if incompatible:
+                messages.append(f"다른 작업 형식 {len(incompatible)}개: ‘새 작업’에서 해당 형식의 파일을 추가하세요.")
+            self.notice.setText("\n".join(messages))
+            self.notice.setToolTip("\n".join(rejected + incompatible))
             self.notice.show()
         elif added:
             self.notice.hide()
@@ -752,7 +788,7 @@ class MainWindow(QMainWindow):
         self.cancel_button.setText("취소")
         self.cancel_button.setEnabled(True)
         self.cancel_button.show()
-        self.status_text.setText("PPT를 불러오는 중입니다…")
+        self.status_text.setText("SHOW를 불러오는 중입니다…" if self._work_mode == 'show' else "PPT를 불러오는 중입니다…")
         self._update_actions()
         self._thread.start()
 
@@ -874,6 +910,8 @@ class MainWindow(QMainWindow):
         self._update_save_state()
         selected = bool(self.source_panel.selected_keys())
         available = not self.is_busy and not self._closing and not self._restoring
+        self.new_work_action.setEnabled(available)
+        self.work_mode_label.setText({'show': '한쇼 · SHOW', 'ppt': 'PowerPoint · PPT'}.get(self._work_mode, '작업 형식 선택 전'))
         saved_output_exists = (self._last_saved_result is not None
                                and Path(self._last_saved_result.output_path).is_file())
         self.open_file_button.setVisible(saved_output_exists and available)
@@ -916,6 +954,23 @@ class MainWindow(QMainWindow):
         self._update_summary()
         self._schedule_workspace_save()
 
+    def new_work(self) -> None:
+        if self.is_busy or self._closing or self._restoring:
+            return
+        if self._sources or self.output_panel.output_slides:
+            answer = QMessageBox.question(self, '새 작업', '현재 자료와 출력 편집 목록을 비우고 새 작업을 시작할까요?',
+                                          QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                          QMessageBox.StandardButton.No)
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        self.clear_sources()
+        self.output_panel.model.restore(())
+        self.output_panel.model.undo_stack.clear()
+        self._work_mode = None
+        self.last_generation_result = self._last_saved_result = self._saved_sequence = None
+        self._update_actions()
+        self._schedule_workspace_save()
+
     def _update_summary(self) -> None:
         ready = [state for state in self._sources.values() if state.status == "ready"]
         count = sum(state.result.presentation.slide_count for state in ready)
@@ -937,7 +992,7 @@ class MainWindow(QMainWindow):
 
     def dragEnterEvent(self, event) -> None:
         if not self._closing and not self.is_generating and event.mimeData().hasUrls():
-            if any(url.isLocalFile() and Path(url.toLocalFile()).suffix.lower() in (".pptx", ".pptm")
+            if any(url.isLocalFile() and presentation_mode(url.toLocalFile()) is not None
                    for url in event.mimeData().urls()):
                 event.acceptProposedAction()
 

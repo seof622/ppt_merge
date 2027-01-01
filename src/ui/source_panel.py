@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QFileSystemModel, QFrame, QHBo
     QLineEdit, QListWidget, QListWidgetItem, QSizePolicy, QStackedWidget, QTabWidget, QTreeView, QVBoxLayout, QWidget)
 from src.ui.file_browser import FileSearchThread, SourceTreeModel, source_key
 from src.ui.icons import icon_button
+from src.ppt.formats import SOURCE_SUFFIXES
 
 class SourcePanel(QFrame):
     current_source_changed = Signal(str)
@@ -80,7 +81,7 @@ class SourcePanel(QFrame):
         self.file_model.setReadOnly(True)
         self.file_model.setOption(QFileSystemModel.Option.DontUseCustomDirectoryIcons)
         self.file_model.setFilter(QDir.Filter.AllDirs | QDir.Filter.Files | QDir.Filter.NoDotAndDotDot)
-        self.file_model.setNameFilters(["*.pptx", "*.pptm"])
+        self.file_model.setNameFilters([f"*{suffix}" for suffix in SOURCE_SUFFIXES])
         self.file_model.setNameFilterDisables(False)
         self.tree_model = SourceTreeModel(self)
         self.tree_model.setSourceModel(self.file_model)
